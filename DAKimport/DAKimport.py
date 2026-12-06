@@ -469,8 +469,9 @@ class DAKPatternConverter:
 # Main to test if run standalone
 if __name__ == "__main__":
 	converter = DAKPatternConverter(debug=True)
-	# patim = converter.pat2im("")
-	stpim = converter.stp2im("../testdata/Synthetic.stp")
-	print(stpim)
-	stpim.convert("RGB").show()  # Pillow gets confused about showing P images.
-	#stpim.save("foo.png", optimize=True)  # optimize essential
+	newimage = converter.pat2im("../testdata/072.pat")
+    print(newimage)
+	newimage = converter.stp2im("../testdata/Synthetic.stp")
+	print(newimage)
+	newimage.convert("RGB").show()  # Pillow gets confused about showing P images.
+	newimage.save("foo.png", optimize=True)  # optimize essential
