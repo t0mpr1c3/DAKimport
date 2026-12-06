@@ -1,8 +1,10 @@
 #!/usr/bin/python3
 
+### This file deprecated as superseded by DAK_stp_minimal.py
+
 import sys
 import numpy as np
-from collections import Counter
+# from collections import Counter
 from PIL import Image
 # import png
 import struct
