@@ -1,28 +1,40 @@
 #!/usr/bin/python3
 
+### This file deprecated as superseded by DAK_stp_minimal.py
+
 import sys
 import numpy as np
-from collections import Counter
+# from collections import Counter
 from PIL import Image
 # import png
+import struct
 
+class STPError(ValueError):
+	"""Raised when an .stp file is invalid, truncated, or structurally corrupt."""
 
-def signExt_b2d(x):
-	return (((x & 0xFF) ^ 0x80) - 0x80) & 0xFFFFFFFF
+TEXT_ENCODING = "cp1252"
 
 def getByteAt(data, i):
 	return data[i] & 0xFF
 
 def getWordAt(data, i):
-	return getByteAt(data, i) + (getByteAt(data, i + 1) << 8)
+	return struct.unpack_from("<H", data, i)[0]
 
 def getDWordAt(data, i):
-	return getWordAt(data, i) + (getWordAt(data, i + 2) << 16)
+	return struct.unpack_from("<I", data, i)[0]
 
 ## Pascal-style string
-def getStringAt(data, i):
+def _pascal_bytes(data, i, field_size=None):
 	size = getByteAt(data, i)
-	return data[i + 1:i + size + 1].decode()
+	if field_size is not None:
+		size = min(size, field_size - 1)
+	return bytes(data[i + 1 : i + 1 + size])
+
+
+def getStringAt(data, i, field_size=None):
+	"""Decode a Delphi ShortString (length byte + Windows-1252 chars)."""
+	return _pascal_bytes(data, i, field_size).decode(TEXT_ENCODING, "replace")
+
 
 
 class DAKColor:
@@ -41,6 +53,9 @@ class DAKColor:
 			self.symbol = symbol
 			self.name = name
 			self.rgb = bytearray([r, g, b])
+	
+	def __str__(self):
+		return f"{hex(self.code)}, {str(self.n)}, '{chr(self.symbol)}', '{self.name}', {hex(int.from_bytes(self.rgb, 'big'))}"
 
 	def string(self):
 		return ("{0}, {1}, '{2}', '{3}', {4}") \
@@ -100,7 +115,7 @@ class DAKPatternConverter:
 		# self.col1 = 0
 		# self.col2 = 0x3C ## '<'
 		# self.status = 0
-		self.debug = False
+		self.debug = debug
 
 	def __read_data(self, filename):
 		self.__init__()
@@ -156,31 +171,41 @@ class DAKPatternConverter:
 			pos += 0x19
 
 	# def __read_stitches(self, data, start):
-	# 	pos = start
-	# 	for i in range(0x30):
-	# 		k = data[pos + 1]
-	# 		if k != 0:
-	# 			j = data[pos]
-	# 			x = (data[4 * j + 3] & 0xF) | ((k & 5) << 4)
-	# 			new_stitch = DAKStitch(i + 1, j, k, data[4 * j], data[4 * j + 1], data[4 * j + 2], data[4 * j + 3], x)
-	# 			self.stitches[i + 1] = new_stitch
-	# 			if self.debug:
-	# 				print(f"new_stitch {new_stitch.string()}")
-	# 		pos += 2
+	#   pos = start
+	#   for i in range(0x30):
+	#       k = data[pos + 1]
+	#       if k != 0:
+	#           j = data[pos]
+	#           x = (data[4 * j + 3] & 0xF) | ((k & 5) << 4)
+	#           new_stitch = DAKStitch(i + 1, j, k, data[4 * j], data[4 * j + 1], data[4 * j + 2], data[4 * j + 3], x)
+	#           self.stitches[i + 1] = new_stitch
+	#           if self.debug:
+	#               print(f"new_stitch {new_stitch.string()}")
+	#       pos += 2
 
 
 	# def __output_png(self):
-	# 	rgb = [[num for element in [self.colors[self.color_pattern[self.height - row - 1, column]].rgb \
-	# 	for column in range(self.width)] for num in element] for row in range(self.height)]
-	# 	return png.from_array(rgb, mode = 'RGB')
+	#   rgb = [[num for element in [self.colors[self.color_pattern[self.height - row - 1, column]].rgb \
+	#   for column in range(self.width)] for num in element] for row in range(self.height)]
+	#   return png.from_array(rgb, mode = 'RGB')
 
 	def __output_im(self):
-		rgb = np.array([[self.colors[self.color_pattern[self.height - row - 1, column]].rgb \
-		for column in range(self.width)] for row in range(self.height)],
-		np.uint8)
+		# 1. Slice to active dimensions and flip vertically
+		cropped = np.flipud(self.color_pattern[:self.height, :self.width])
+		# 2. Find sorted unique original color IDs and map every pixel to 0..N-1
+		unique_ids, compact_indices = np.unique(cropped, return_inverse=True)
+		indices = compact_indices.reshape(cropped.shape).astype(np.uint8)
+		# 3. Create the "P" mode image from the 0-based indices
+		reduced = Image.fromarray(indices, mode="P")
+		# 4. Build the minimal palette matching the exact order of unique_ids
+		raw_palette = b"".join(self.colors[int(cid)].rgb for cid in unique_ids)
+		reduced.putpalette(raw_palette)
 		if self.debug:
-			print(rgb, file=sys.stderr)
-		return Image.fromarray(rgb, mode = 'RGB')
+			used_colors = reduced.getcolors()
+			num_colors = len(used_colors)
+			print(f"{reduced}, {reduced.size}: Colors used: {num_colors}, {used_colors}")
+		return reduced
+	
 
 	def __exit(self, msg, return_code):
 		print(msg)
@@ -233,21 +258,21 @@ class DAKPatternConverter:
 		## get base color
 		# b151 = getByteAt(input_data, 0x151)
 		# if b151:
-		# 	self.col1 = np.int8(b151) + 0x100
+		#   self.col1 = np.int8(b151) + 0x100
 		# else:
-		# 	self.col1 = 0
+		#   self.col1 = 0
 		# self.col2 = getByteAt(input_data, 0x152)
 		#
 		## calculate return code
 		# b15A = getByteAt(input_data, 0x15A)
 		# if b15A == 0x0E or b15A == 0x0F:
-		# 	self.status = 0
+		#   self.status = 0
 		# else:
-		# 	self.status = b15A
+		#   self.status = b15A
 		# if self.status == 0 or \
 		# self.status < self.max_row_colors or \
 		# self.max_row_colors > 2:
-		# 	self.status = self.max_row_colors
+		#   self.status = self.max_row_colors
 		#
 		## go to end of pattern block
 		pos += 1
@@ -273,8 +298,8 @@ class DAKPatternConverter:
 			# if pos < input_size - 6 and \
 			# bytes(input_data[pos:pos + 6]) != b'Arial' and \
 			# input_data[pos:pos + 6] != bytearray(6):
-			# 	extension = 6 * self.height
-			# 	self.extension = input_data[pos:pos + extension]
+			#   extension = 6 * self.height
+			#   self.extension = input_data[pos:pos + extension]
 		#
 		## color information before pattern block
 		if pos == input_size or len(self.colors) == 0:
@@ -442,3 +467,13 @@ class DAKPatternConverter:
 		return self.__output_im()
 
 # end of DAKPatternConverter class definition
+
+# Main to test if run standalone
+if __name__ == "__main__":
+	converter = DAKPatternConverter(debug=True)
+	newimage = converter.pat2im("../testdata/072.pat")
+    print(newimage)
+	newimage = converter.stp2im("../testdata/Synthetic.stp")
+	print(newimage)
+	newimage.convert("RGB").show()  # Pillow gets confused about showing P images.
+	newimage.save("foo.png", optimize=True)  # optimize essential
