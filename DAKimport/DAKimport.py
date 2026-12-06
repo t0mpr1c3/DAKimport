@@ -21,7 +21,7 @@ def getWordAt(data, i):
 def getDWordAt(data, i):
 	return struct.unpack_from("<I", data, i)[0]
 
-## Pascal-style string	 
+## Pascal-style string
 def _pascal_bytes(data, i, field_size=None):
 	size = getByteAt(data, i)
 	if field_size is not None:
@@ -113,7 +113,7 @@ class DAKPatternConverter:
 		# self.col1 = 0
 		# self.col2 = 0x3C ## '<'
 		# self.status = 0
-		self.debug = False
+		self.debug = debug
 
 	def __read_data(self, filename):
 		self.__init__()
@@ -169,31 +169,41 @@ class DAKPatternConverter:
 			pos += 0x19
 
 	# def __read_stitches(self, data, start):
-	#	pos = start
-	#	for i in range(0x30):
-	#		k = data[pos + 1]
-	#		if k != 0:
-	#			j = data[pos]
-	#			x = (data[4 * j + 3] & 0xF) | ((k & 5) << 4)
-	#			new_stitch = DAKStitch(i + 1, j, k, data[4 * j], data[4 * j + 1], data[4 * j + 2], data[4 * j + 3], x)
-	#			self.stitches[i + 1] = new_stitch
-	#			if self.debug:
-	#				print(f"new_stitch {new_stitch.string()}")
-	#		pos += 2
+	#   pos = start
+	#   for i in range(0x30):
+	#       k = data[pos + 1]
+	#       if k != 0:
+	#           j = data[pos]
+	#           x = (data[4 * j + 3] & 0xF) | ((k & 5) << 4)
+	#           new_stitch = DAKStitch(i + 1, j, k, data[4 * j], data[4 * j + 1], data[4 * j + 2], data[4 * j + 3], x)
+	#           self.stitches[i + 1] = new_stitch
+	#           if self.debug:
+	#               print(f"new_stitch {new_stitch.string()}")
+	#       pos += 2
 
 
 	# def __output_png(self):
-	#	rgb = [[num for element in [self.colors[self.color_pattern[self.height - row - 1, column]].rgb \
-	#	for column in range(self.width)] for num in element] for row in range(self.height)]
-	#	return png.from_array(rgb, mode = 'RGB')
+	#   rgb = [[num for element in [self.colors[self.color_pattern[self.height - row - 1, column]].rgb \
+	#   for column in range(self.width)] for num in element] for row in range(self.height)]
+	#   return png.from_array(rgb, mode = 'RGB')
 
 	def __output_im(self):
-		rgb = np.array([[self.colors[self.color_pattern[self.height - row - 1, column]].rgb \
-		for column in range(self.width)] for row in range(self.height)],
-		np.uint8)
+		# 1. Slice to active dimensions and flip vertically
+		cropped = np.flipud(self.color_pattern[:self.height, :self.width])
+		# 2. Find sorted unique original color IDs and map every pixel to 0..N-1
+		unique_ids, compact_indices = np.unique(cropped, return_inverse=True)
+		indices = compact_indices.reshape(cropped.shape).astype(np.uint8)
+		# 3. Create the "P" mode image from the 0-based indices
+		reduced = Image.fromarray(indices, mode="P")
+		# 4. Build the minimal palette matching the exact order of unique_ids
+		raw_palette = b"".join(self.colors[int(cid)].rgb for cid in unique_ids)
+		reduced.putpalette(raw_palette)
 		if self.debug:
-			print(rgb, file=sys.stderr)
-		return Image.fromarray(rgb, mode = 'RGB')
+			used_colors = reduced.getcolors()
+			num_colors = len(used_colors)
+			print(f"{reduced}, {reduced.size}: Colors used: {num_colors}, {used_colors}")
+		return reduced
+	
 
 	def __exit(self, msg, return_code):
 		print(msg)
@@ -246,21 +256,21 @@ class DAKPatternConverter:
 		## get base color
 		# b151 = getByteAt(input_data, 0x151)
 		# if b151:
-		#	self.col1 = np.int8(b151) + 0x100
+		#   self.col1 = np.int8(b151) + 0x100
 		# else:
-		#	self.col1 = 0
+		#   self.col1 = 0
 		# self.col2 = getByteAt(input_data, 0x152)
 		#
 		## calculate return code
 		# b15A = getByteAt(input_data, 0x15A)
 		# if b15A == 0x0E or b15A == 0x0F:
-		#	self.status = 0
+		#   self.status = 0
 		# else:
-		#	self.status = b15A
+		#   self.status = b15A
 		# if self.status == 0 or \
 		# self.status < self.max_row_colors or \
 		# self.max_row_colors > 2:
-		#	self.status = self.max_row_colors
+		#   self.status = self.max_row_colors
 		#
 		## go to end of pattern block
 		pos += 1
@@ -286,8 +296,8 @@ class DAKPatternConverter:
 			# if pos < input_size - 6 and \
 			# bytes(input_data[pos:pos + 6]) != b'Arial' and \
 			# input_data[pos:pos + 6] != bytearray(6):
-			#	extension = 6 * self.height
-			#	self.extension = input_data[pos:pos + extension]
+			#   extension = 6 * self.height
+			#   self.extension = input_data[pos:pos + extension]
 		#
 		## color information before pattern block
 		if pos == input_size or len(self.colors) == 0:
@@ -337,10 +347,10 @@ class DAKPatternConverter:
 			salt1 = getWordAt(data, 0x39);
 			salt2 = int((getDWordAt(data, 0x35) & 0xFFFF) > 0)
 			keystring = getStringAt(data, 0x60)
-			keystring = __appendKeystring(getStringAt(data, 0x41),	  0x6E)
+			keystring = __appendKeystring(getStringAt(data, 0x41),    0x6E)
 			keystring = __appendKeystring(str(getWordAt(data, 0x3D)), 0x7D) 
 			keystring = __appendKeystring(str(getByteAt(data, 0x20)), 0x8C) 
-			keystring = __appendKeystring(getStringAt(data, 0x41),	  0xAA) 
+			keystring = __appendKeystring(getStringAt(data, 0x41),    0xAA) 
 			keystring = __appendKeystring(str(getByteAt(data, 0x20)), 0xB9) 
 			keystring = __appendKeystring(str(getWordAt(data, 0x3D)), 0xC8)
 			if self.debug:
@@ -363,7 +373,7 @@ class DAKPatternConverter:
 			if self.debug:
 				print("second key number {}".format(key2))
 			keystring = str(key2 * 3)
-			keystring = __appendKeystring(str(key2),	 0x1E)
+			keystring = __appendKeystring(str(key2),     0x1E)
 			keystring = __appendKeystring(str(key2 * 4), 0x2D)
 			keystring = __appendKeystring(str(key2 * 2), 0x3C)
 			keystring = __appendKeystring(str(key2 * 5), 0x4B)
@@ -462,4 +472,5 @@ if __name__ == "__main__":
 	# patim = converter.pat2im("")
 	stpim = converter.stp2im("../testdata/Synthetic.stp")
 	print(stpim)
-	#stpim.show()
+	stpim.convert("RGB").show()  # Pillow gets confused about showing P images.
+	#stpim.save("foo.png", optimize=True)  # optimize essential
